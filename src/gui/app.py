@@ -180,16 +180,24 @@ class AcademicTranslatorApp(ctk.CTk):
             text="Psikoloji terimlerinin İngilizce orijinalini ilk geçişte parantez içinde koru (örn: öz-yeterlik (self-efficacy))",
             variable=self.preserve_terms_var,
         )
-        self.preserve_terms_chk.grid(row=0, column=0, padx=12, pady=(10, 6), sticky="w")
+        self.preserve_terms_chk.grid(row=0, column=0, padx=12, pady=(10, 4), sticky="w")
+
+        self.bilingual_var = ctk.BooleanVar(value=False)
+        self.bilingual_chk = ctk.CTkCheckBox(
+            terms_frame,
+            text="İki Dilli (Bilingual) PDF çıktısı da oluştur (üstte küçük gri İngilizce orijinal, altta Türkçe çeviri)",
+            variable=self.bilingual_var,
+        )
+        self.bilingual_chk.grid(row=1, column=0, padx=12, pady=(2, 6), sticky="w")
 
         ctk.CTkLabel(
             terms_frame,
             text="Psikoloji Terimleri / Özel Sözlük Notları (opsiyonel):",
             anchor="w",
-        ).grid(row=1, column=0, padx=12, pady=(2, 4), sticky="w")
+        ).grid(row=2, column=0, padx=12, pady=(2, 4), sticky="w")
 
         self.glossary_textbox = ctk.CTkTextbox(terms_frame, height=68)
-        self.glossary_textbox.grid(row=2, column=0, padx=12, pady=(0, 10), sticky="ew")
+        self.glossary_textbox.grid(row=3, column=0, padx=12, pady=(0, 10), sticky="ew")
 
         # 4. Kontrol Butonları
         ctrl_frame = ctk.CTkFrame(self, fg_color="transparent")
@@ -249,6 +257,7 @@ class AcademicTranslatorApp(ctk.CTk):
         self.model_var.set(self._config.model or DEFAULT_MODEL)
         self.delay_var.set(str(self._config.delay_seconds))
         self.preserve_terms_var.set(self._config.preserve_english_terms)
+        self.bilingual_var.set(self._config.bilingual_mode)
         if self._config.custom_glossary:
             self.glossary_textbox.insert("1.0", self._config.custom_glossary)
         if self._config.last_output_dir:
@@ -309,6 +318,7 @@ class AcademicTranslatorApp(ctk.CTk):
             model=self.model_var.get().strip() or DEFAULT_MODEL,
             delay_seconds=self._get_delay_seconds(),
             preserve_english_terms=bool(self.preserve_terms_var.get()),
+            bilingual_mode=bool(self.bilingual_var.get()),
             custom_glossary=self.glossary_textbox.get("1.0", "end").strip(),
             last_output_dir=self.output_dir_var.get().strip(),
         )
@@ -473,33 +483,44 @@ class AcademicTranslatorApp(ctk.CTk):
                     delay_seconds=cfg.delay_seconds,
                     preserve_english_terms=cfg.preserve_english_terms,
                     custom_glossary=cfg.custom_glossary,
+                    bilingual=cfg.bilingual_mode,
                     cancel_event=self._cancel_event,
                     log_callback=self._append_log,
                     progress_callback=self._set_progress,
                 )
 
-                # 3. Türkçe MD + Akademik PDF çıktısı
+                # 3. Türkçe MD + Akademik PDF (+ opsiyonel Bilingual PDF) çıktısı
                 self._set_progress(result.total_chunks, result.total_chunks, "PDF oluşturuluyor...")
                 export_res = export_translation(
                     translated_markdown=result.translated_markdown,
                     output_dir=output_dir,
                     base_name=pdf_path.stem,
                     log_callback=self._append_log,
+                    bilingual_markdown=result.bilingual_markdown or None,
                 )
 
                 self._set_progress(result.total_chunks, result.total_chunks, "Tamamlandı!")
+                bilingual_line = (
+                    f"\n  - Bilingual: {export_res.bilingual_pdf_path}"
+                    if export_res.bilingual_pdf_path
+                    else ""
+                )
                 self._append_log(
                     f"BAŞARILI! Motor: {export_res.engine_used}\n"
                     f"  - Markdown: {export_res.md_path}\n"
-                    f"  - PDF:      {export_res.pdf_path}"
+                    f"  - PDF:      {export_res.pdf_path}{bilingual_line}"
+                )
+                dialog_bilingual = (
+                    f"\nBilingual PDF: {export_res.bilingual_pdf_path}"
+                    if export_res.bilingual_pdf_path
+                    else ""
                 )
                 self.after(
                     0,
-                    lambda: messagebox.showinfo(
-                        "Çeviri Tamamlandı",
+                    lambda msg=(
                         f"Dosyalar başarıyla oluşturuldu:\n\n"
-                        f"MD: {export_res.md_path}\nPDF: {export_res.pdf_path}",
-                    ),
+                        f"MD: {export_res.md_path}\nPDF: {export_res.pdf_path}{dialog_bilingual}"
+                    ): messagebox.showinfo("Çeviri Tamamlandı", msg),
                 )
             except TranslationCancelledError as exc:
                 self._append_log(f"İŞLEM DURAKLATILDI: {exc} (Checkpoint korundu.)")

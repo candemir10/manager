@@ -16,6 +16,12 @@ _PAGE_NUMBER_LINE_RE = re.compile(
     r"^\s*(?:\d{1,4}|-\s*\d{1,4}\s*-|(?:Page|Sayfa|p\.?)\s+\d{1,4}(?:\s*(?:of|/)\s*\d{1,4})?)\s*$",
     re.IGNORECASE,
 )
+_HEADING_LINE_RE = re.compile(r"^\s{0,3}#{1,6}(?:\s|$)")
+_HTML_COMMENT_LINE_RE = re.compile(r"^\s*<!--.*?-->\s*$")
+_LIST_OR_QUOTE_LINE_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)]|>)\s+")
+_HR_LINE_RE = re.compile(r"^\s*(?:[-*_]\s*){3,}$")
+_HYPHEN_END_RE = re.compile(r"[^\W\d_]-$")
+_LETTER_START_RE = re.compile(r"^[^\W\d_]")
 
 
 @dataclass(frozen=True)
@@ -93,6 +99,103 @@ def _clean_page_edges(pages_text: list[str]) -> list[str]:
     return cleaned_pages
 
 
+def clean_extracted_markdown(markdown_text: str) -> str:
+    """Tablo, başlık, HTML yorumu ve paragraf boşluklarına dokunmadan tireli/kırık satırları birleştirir."""
+    if not markdown_text:
+        return ""
+
+    normalized = markdown_text.replace("\r\n", "\n").replace("\r", "\n")
+    lines = normalized.split("\n")
+
+    output_lines: list[str] = []
+    prose_buffer: str | None = None
+    in_code_block = False
+    in_html_comment = False
+
+    def _flush_prose() -> None:
+        nonlocal prose_buffer
+        if prose_buffer is not None:
+            output_lines.append(prose_buffer)
+            prose_buffer = None
+
+    def _is_protected_line(line: str) -> bool:
+        stripped = line.strip()
+        if not stripped:
+            return True
+        if line.lstrip().startswith("|"):
+            return True
+        if _HEADING_LINE_RE.match(line):
+            return True
+        if _HTML_COMMENT_LINE_RE.match(line):
+            return True
+        if _HR_LINE_RE.match(line):
+            return True
+        return False
+
+    for raw_line in lines:
+        trimmed_left = raw_line.lstrip()
+
+        # Çok satırlı kod bloklarına dokunma
+        if trimmed_left.startswith("```"):
+            _flush_prose()
+            in_code_block = not in_code_block
+            output_lines.append(raw_line.rstrip())
+            continue
+
+        if in_code_block:
+            output_lines.append(raw_line.rstrip())
+            continue
+
+        # Çok satırlı HTML yorumlarına dokunma
+        if in_html_comment:
+            _flush_prose()
+            output_lines.append(raw_line.rstrip())
+            if "-->" in raw_line:
+                in_html_comment = False
+            continue
+
+        if trimmed_left.startswith("<!--") and "-->" not in raw_line:
+            _flush_prose()
+            in_html_comment = True
+            output_lines.append(raw_line.rstrip())
+            continue
+
+        # Boş satır (paragraf ayracı \n\n)
+        if not raw_line.strip():
+            _flush_prose()
+            if output_lines and output_lines[-1] != "":
+                output_lines.append("")
+            continue
+
+        # Tablo, başlık, tek satırlık HTML yorumu veya yatay çizgi
+        if _is_protected_line(raw_line):
+            _flush_prose()
+            output_lines.append(raw_line.rstrip())
+            continue
+
+        # Liste maddesi veya alıntı satırı: önceki metni kapat ve yeni satır başlat
+        if _LIST_OR_QUOTE_LINE_RE.match(raw_line):
+            _flush_prose()
+            prose_buffer = raw_line.rstrip()
+            continue
+
+        # Normal düz metin / paragraf içi kırık satır
+        clean_fragment = raw_line.strip()
+        if prose_buffer is None:
+            prose_buffer = raw_line.rstrip()
+        else:
+            prev_trimmed = prose_buffer.rstrip()
+            if _HYPHEN_END_RE.search(prev_trimmed) and _LETTER_START_RE.match(clean_fragment):
+                # Satır sonu tireli kelime bölünmesini birleştir (kelime-\nkelime -> kelimekelime)
+                prose_buffer = prev_trimmed[:-1] + clean_fragment
+            else:
+                # Paragraf içi kırık tekil satır sonunu boşlukla birleştir
+                prose_buffer = f"{prev_trimmed} {clean_fragment}"
+
+    _flush_prose()
+    return "\n".join(output_lines).strip()
+
+
 def _extract_raw_page_chunks(pdf_path: Path) -> list[dict[str, Any]]:
     """pymupdf4llm.to_markdown çağrısını margins desteğiyle güvenli şekilde yürütür."""
     try:
@@ -122,7 +225,8 @@ def extract_pdf_to_markdown(
 
     raw_chunks = _extract_raw_page_chunks(source_path)
     raw_texts = [str(chunk.get("text", "") or "") for chunk in raw_chunks]
-    cleaned_texts = _clean_page_edges(raw_texts)
+    edge_cleaned_texts = _clean_page_edges(raw_texts)
+    cleaned_texts = [clean_extracted_markdown(text) for text in edge_cleaned_texts]
 
     labeled_pages: list[str] = []
     for idx, page_body in enumerate(cleaned_texts, start=1):

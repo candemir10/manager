@@ -13,6 +13,7 @@ from mcp.server.fastmcp import FastMCP
 from PIL import Image
 from pptx import Presentation
 from pptx.dml.color import RGBColor
+from pptx.enum.shapes import PP_PLACEHOLDER
 from pptx.enum.text import PP_ALIGN
 from pptx.util import Inches, Pt
 
@@ -398,6 +399,100 @@ def _add_image_preserving_aspect(
     )
 
 
+def _write_bullets_to_text_frame(
+    tf: Any,
+    maddeler: list[str],
+    font_pt: int | None = None,
+    use_prefix_bullet: bool = False,
+) -> None:
+    """Metin çerçevesine madde işaretli metinleri yazar."""
+    tf.word_wrap = True
+    for idx, item in enumerate(maddeler):
+        p = tf.paragraphs[0] if idx == 0 else tf.add_paragraph()
+        p.text = f"•  {item}" if use_prefix_bullet else item
+        if font_pt is not None:
+            p.font.size = Pt(font_pt)
+        p.space_after = Pt(10)
+
+
+def _remove_shape(shape: Any) -> None:
+    """Kullanılmayan yer tutucu şekli slayttan temizler."""
+    elem = shape._element
+    parent = elem.getparent()
+    if parent is not None:
+        parent.remove(elem)
+
+
+def _clear_existing_slides(prs: Any) -> None:
+    """Şablon sunumdaki örnek slaytları düzen/tema yapısını koruyarak temizler."""
+    for i in range(len(prs.slides) - 1, -1, -1):
+        r_id = prs.slides._sldIdLst[i].rId
+        prs.part.drop_rel(r_id)
+        del prs.slides._sldIdLst[i]
+
+
+def _get_content_placeholders(slide: Any) -> list[Any]:
+    """Slayttaki başlık/altbilgi/tarih/slayt-no dışındaki içerik yer tutucularını soldan sağa döndürür."""
+    ignored_types = {
+        PP_PLACEHOLDER.TITLE,
+        PP_PLACEHOLDER.CENTER_TITLE,
+        PP_PLACEHOLDER.SUBTITLE,
+        PP_PLACEHOLDER.DATE,
+        PP_PLACEHOLDER.FOOTER,
+        PP_PLACEHOLDER.SLIDE_NUMBER,
+    }
+    title_shape = getattr(slide.shapes, "title", None)
+    phs: list[Any] = []
+    for ph in slide.placeholders:
+        if title_shape is not None and ph.shape_id == title_shape.shape_id:
+            continue
+        if ph.placeholder_format.type in ignored_types:
+            continue
+        phs.append(ph)
+    phs.sort(key=lambda s: s.left)
+    return phs
+
+
+def _select_template_layouts(prs: Any) -> tuple[Any, Any, Any]:
+    """Şablondaki uygun (kapak, içerik, iki-içerikli) slayt düzenlerini seçer."""
+    layouts = list(prs.slide_layouts)
+    if not layouts:
+        raise ValueError("Şablon PPTX dosyasında hiç slayt düzeni (slide layout) bulunamadı.")
+
+    title_layout = layouts[0]
+    content_layout = layouts[min(1, len(layouts) - 1)]
+    two_content_layout = content_layout
+
+    content_types = {PP_PLACEHOLDER.BODY, PP_PLACEHOLDER.OBJECT}
+    visual_types = {PP_PLACEHOLDER.BODY, PP_PLACEHOLDER.OBJECT, PP_PLACEHOLDER.PICTURE}
+
+    for layout in layouts:
+        ph_types = [ph.placeholder_format.type for ph in layout.placeholders]
+        has_title = any(t in (PP_PLACEHOLDER.TITLE, PP_PLACEHOLDER.CENTER_TITLE) for t in ph_types)
+        has_subtitle = PP_PLACEHOLDER.SUBTITLE in ph_types
+        if has_title and has_subtitle:
+            title_layout = layout
+            break
+
+    for layout in layouts:
+        ph_types = [ph.placeholder_format.type for ph in layout.placeholders]
+        has_title = PP_PLACEHOLDER.TITLE in ph_types
+        body_count = sum(1 for t in ph_types if t in content_types)
+        if has_title and body_count == 1:
+            content_layout = layout
+            break
+
+    for layout in layouts:
+        ph_types = [ph.placeholder_format.type for ph in layout.placeholders]
+        has_title = PP_PLACEHOLDER.TITLE in ph_types
+        vis_count = sum(1 for t in ph_types if t in visual_types)
+        if has_title and vis_count >= 2:
+            two_content_layout = layout
+            break
+
+    return title_layout, content_layout, two_content_layout
+
+
 @mcp.tool()
 def pptx_olustur(
     cikti_yolu: str,
@@ -406,10 +501,189 @@ def pptx_olustur(
     slaytlar: list[dict[str, Any]],
     kaynakcalar: list[str],
     kaynakca_formati: str = "APA 7",
+    sablon_pptx: str = "",
 ) -> str:
-    """16:9 widescreen, otomatik taşma korumalı ve kaynakça sayfalamalı akademik PowerPoint (.pptx) üretir."""
+    """16:9 widescreen (veya opsiyonel şablon .pptx ile), taşma korumalı ve kaynakça sayfalamalı PowerPoint üretir."""
     out_path = Path(cikti_yolu).expanduser().resolve()
     out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    template_raw = (sablon_pptx or "").strip()
+    using_template = bool(template_raw)
+
+    if using_template:
+        template_path = Path(template_raw).expanduser()
+        if not template_path.exists() or not template_path.is_file():
+            return f"Hata: Belirtilen şablon PPTX dosyası bulunamadı: {template_path}"
+        prs = Presentation(str(template_path))
+        _clear_existing_slides(prs)
+        title_layout, content_layout, two_content_layout = _select_template_layouts(prs)
+        slide_w = prs.slide_width.inches
+        slide_h = prs.slide_height.inches
+
+        # Şablon Slayt 1: Kapak Slaydı
+        cover_slide = prs.slides.add_slide(title_layout)
+        if getattr(cover_slide.shapes, "title", None) is not None:
+            cover_slide.shapes.title.text = sunum_basligi
+        else:
+            tbox = cover_slide.shapes.add_textbox(
+                Inches(0.8), Inches(slide_h * 0.3), Inches(slide_w - 1.6), Inches(1.8)
+            )
+            tbox.text_frame.word_wrap = True
+            tbox.text_frame.paragraphs[0].text = sunum_basligi
+
+        subtitle_ph = None
+        title_id = cover_slide.shapes.title.shape_id if getattr(cover_slide.shapes, "title", None) else None
+        for ph in cover_slide.placeholders:
+            if ph.shape_id == title_id:
+                continue
+            if ph.placeholder_format.type in (PP_PLACEHOLDER.SUBTITLE, PP_PLACEHOLDER.BODY, PP_PLACEHOLDER.OBJECT):
+                subtitle_ph = ph
+                break
+        if subtitle_ph is not None:
+            subtitle_ph.text = alt_baslik
+        else:
+            sbox = cover_slide.shapes.add_textbox(
+                Inches(0.8), Inches(slide_h * 0.58), Inches(slide_w - 1.6), Inches(1.2)
+            )
+            sbox.text_frame.word_wrap = True
+            sbox.text_frame.paragraphs[0].text = alt_baslik
+
+        # Şablon İçerik Slaytları
+        for item in slaytlar:
+            baslik = str(item.get("baslik", "Başlıksız Slayt"))
+            maddeler = list(item.get("maddeler", []) or [])
+            gorsel_raw = item.get("gorsel_yolu")
+            notlar = str(item.get("notlar", "") or "").strip()
+
+            gorsel_path: Path | None = None
+            if gorsel_raw:
+                candidate = Path(str(gorsel_raw)).expanduser()
+                if candidate.exists() and candidate.is_file():
+                    gorsel_path = candidate
+
+            bullet_groups = _split_bullets_for_overflow(maddeler)
+            for grp_idx, grp_bullets in enumerate(bullet_groups):
+                has_image_here = gorsel_path is not None and grp_idx == 0
+                layout = two_content_layout if has_image_here else content_layout
+                slide = prs.slides.add_slide(layout)
+                slide_title = baslik if grp_idx == 0 else f"{baslik} (devam)"
+
+                if getattr(slide.shapes, "title", None) is not None:
+                    slide.shapes.title.text = slide_title
+                else:
+                    tbox = slide.shapes.add_textbox(
+                        Inches(0.6), Inches(0.3), Inches(slide_w - 1.2), Inches(0.8)
+                    )
+                    tbox.text_frame.word_wrap = True
+                    tbox.text_frame.paragraphs[0].text = slide_title
+
+                content_phs = _get_content_placeholders(slide)
+                if has_image_here and gorsel_path is not None:
+                    if len(content_phs) >= 2:
+                        left_ph, right_ph = content_phs[0], content_phs[1]
+                        if grp_bullets:
+                            _write_bullets_to_text_frame(left_ph.text_frame, grp_bullets)
+                        box_l = right_ph.left.inches
+                        box_t = right_ph.top.inches
+                        box_w = right_ph.width.inches
+                        box_h = right_ph.height.inches
+                        _remove_shape(right_ph)
+                        for extra_ph in content_phs[2:]:
+                            _remove_shape(extra_ph)
+                        _add_image_preserving_aspect(slide, gorsel_path, box_l, box_t, box_w, box_h)
+                    elif len(content_phs) == 1:
+                        ph = content_phs[0]
+                        ph_top = ph.top.inches
+                        ph_h = ph.height.inches
+                        ph_left = ph.left.inches
+                        left_w = max(3.5, (slide_w - ph_left - 0.8) * 0.48)
+                        ph.width = Inches(left_w)
+                        if grp_bullets:
+                            _write_bullets_to_text_frame(ph.text_frame, grp_bullets)
+                        img_left = ph_left + left_w + 0.25
+                        img_w = max(2.5, slide_w - img_left - 0.5)
+                        _add_image_preserving_aspect(slide, gorsel_path, img_left, ph_top, img_w, ph_h)
+                    else:
+                        if grp_bullets:
+                            _add_bullets_textbox(
+                                slide,
+                                grp_bullets,
+                                left=0.6,
+                                top=1.5,
+                                width=slide_w * 0.45,
+                                height=slide_h - 2.0,
+                                font_pt=15,
+                            )
+                        _add_image_preserving_aspect(
+                            slide,
+                            gorsel_path,
+                            box_left=slide_w * 0.5 + 0.15,
+                            box_top=1.5,
+                            box_width=slide_w * 0.45,
+                            box_height=slide_h - 2.0,
+                        )
+                else:
+                    if content_phs:
+                        if grp_bullets:
+                            _write_bullets_to_text_frame(content_phs[0].text_frame, grp_bullets)
+                        for extra_ph in content_phs[1:]:
+                            _remove_shape(extra_ph)
+                    elif grp_bullets:
+                        _add_bullets_textbox(
+                            slide,
+                            grp_bullets,
+                            left=0.7,
+                            top=1.5,
+                            width=slide_w - 1.4,
+                            height=slide_h - 2.0,
+                            font_pt=16,
+                        )
+
+                if notlar and grp_idx == 0:
+                    slide.notes_slide.notes_text_frame.text = notlar
+
+        # Şablon Kaynakça Slaytları
+        clean_refs = [str(r).strip() for r in kaynakcalar if str(r).strip()]
+        if clean_refs:
+            total_ref_pages = math.ceil(len(clean_refs) / MAX_REFS_PER_SLIDE)
+            for page_idx in range(total_ref_pages):
+                start = page_idx * MAX_REFS_PER_SLIDE
+                batch = clean_refs[start : start + MAX_REFS_PER_SLIDE]
+                ref_slide = prs.slides.add_slide(content_layout)
+                ref_title = (
+                    f"Kaynakça ({kaynakca_formati})"
+                    if total_ref_pages == 1
+                    else f"Kaynakça ({kaynakca_formati} - {page_idx + 1}/{total_ref_pages})"
+                )
+                if getattr(ref_slide.shapes, "title", None) is not None:
+                    ref_slide.shapes.title.text = ref_title
+                else:
+                    tbox = ref_slide.shapes.add_textbox(
+                        Inches(0.6), Inches(0.3), Inches(slide_w - 1.2), Inches(0.8)
+                    )
+                    tbox.text_frame.word_wrap = True
+                    tbox.text_frame.paragraphs[0].text = ref_title
+
+                ref_phs = _get_content_placeholders(ref_slide)
+                if ref_phs:
+                    rtf = ref_phs[0].text_frame
+                    for extra_ph in ref_phs[1:]:
+                        _remove_shape(extra_ph)
+                else:
+                    ref_box = ref_slide.shapes.add_textbox(
+                        Inches(0.7), Inches(1.45), Inches(slide_w - 1.4), Inches(slide_h - 1.9)
+                    )
+                    rtf = ref_box.text_frame
+                rtf.word_wrap = True
+                for r_idx, ref_entry in enumerate(batch):
+                    p = rtf.paragraphs[0] if r_idx == 0 else rtf.add_paragraph()
+                    p.text = ref_entry
+                    p.alignment = PP_ALIGN.LEFT
+                    p.font.size = Pt(13)  # 12pt-14pt aralığında sabit
+                    p.space_after = Pt(11)
+
+        prs.save(str(out_path))
+        return str(out_path)
 
     prs = Presentation()
     prs.slide_width = Inches(13.333)

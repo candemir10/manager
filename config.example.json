@@ -3,6 +3,7 @@
   "model": "gemini-2.5-flash",
   "delay_seconds": 12,
   "preserve_english_terms": true,
+  "bilingual_mode": false,
   "custom_glossary": "",
   "last_output_dir": ""
 }

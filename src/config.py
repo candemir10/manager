@@ -39,6 +39,7 @@ class AppConfig:
     model: str = DEFAULT_MODEL
     delay_seconds: int = DEFAULT_DELAY_SECONDS
     preserve_english_terms: bool = True
+    bilingual_mode: bool = False
     custom_glossary: str = ""
     last_output_dir: str = ""
 
@@ -79,6 +80,7 @@ def load_config(config_path: Path | None = None) -> AppConfig:
 
     model = str(raw.get("model", DEFAULT_MODEL) or DEFAULT_MODEL).strip()
     preserve_terms = bool(raw.get("preserve_english_terms", True))
+    bilingual_mode = bool(raw.get("bilingual_mode", False))
     custom_glossary = str(raw.get("custom_glossary", "") or "")
     last_output_dir = str(raw.get("last_output_dir", "") or "")
 
@@ -87,6 +89,7 @@ def load_config(config_path: Path | None = None) -> AppConfig:
         model=model,
         delay_seconds=delay,
         preserve_english_terms=preserve_terms,
+        bilingual_mode=bilingual_mode,
         custom_glossary=custom_glossary,
         last_output_dir=last_output_dir,
     )
