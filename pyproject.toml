@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "academic-pdf-suite"
+version = "0.1.0"
+description = "Akademik İngilizce PDF makalelerini Türkçe Markdown/PDF'e çeviren masaüstü uygulaması ve yerel FastMCP sunucusu"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "customtkinter>=5.2.2",
+    "google-genai>=1.0.0",
+    "markdown>=3.7",
+    "mcp[cli]>=1.6.0,<2.0.0",
+    "pillow>=11.0.0",
+    "pymupdf>=1.25.0",
+    "pymupdf4llm>=0.0.17",
+    "python-dotenv>=1.0.1",
+    "python-pptx>=1.0.2",
+]
+
+[project.optional-dependencies]
+weasyprint = ["weasyprint>=62.0"]
+
+[dependency-groups]
+dev = [
+    "pyinstaller>=6.11.0",
+    "pytest>=8.3.0",
+]
+
+[project.scripts]
+academic-pdf-gui = "src.gui.app:main"
+academic-pdf-mcp = "src.mcp_server.server:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["src*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

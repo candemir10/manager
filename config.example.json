@@ -1,0 +1,8 @@
+{
+  "api_key": "BURAYA_GEMINI_API_ANAHTARINIZI_GIRIN",
+  "model": "gemini-2.5-flash",
+  "delay_seconds": 12,
+  "preserve_english_terms": true,
+  "custom_glossary": "",
+  "last_output_dir": ""
+}

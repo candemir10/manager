@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "academic-pdf-mcp": {
+      "command": "uv",
+      "args": [
+        "--directory",
+        "/Users/mustafacandemir/Desktop/article-manager",
+        "run",
+        "python",
+        "-m",
+        "src.mcp_server.server"
+      ]
+    }
+  }
+}

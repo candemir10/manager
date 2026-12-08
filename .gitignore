@@ -1,0 +1,27 @@
+# Ortam ve yapılandırma gizli dosyaları
+.env
+.env.*
+config.json
+
+# Python önbellek ve sanal ortamlar
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+
+# PyInstaller / Paketleme çıktıları
+dist/
+build/
+*.spec
+*.egg-info/
+
+# Çeviri checkpoint dosyaları
+.*_checkpoint.json
+*_checkpoint.json
+
+# İşletim sistemi dosyaları
+.DS_Store
+Thumbs.db

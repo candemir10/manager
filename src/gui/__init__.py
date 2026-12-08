@@ -1,0 +1,1 @@
+"""CustomTkinter masaüstü arayüzü modülü."""
